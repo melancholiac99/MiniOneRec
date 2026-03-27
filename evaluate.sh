@@ -1,16 +1,17 @@
-# Industrial_and_Scientific
-# Office_Products
-for category in "Industrial_and_Scientific"
+#!/bin/bash
+
+# 1. 锁定你正在做的数据集
+for category in "All_Beauty"
 do
-    # your model path
-    exp_name="xxx"
+    # 2. 指向咱们刚才提纯出来的完美模型路径
+    exp_name="/root/autodl-tmp/MiniOneRec/output/All_Beauty_RL_Final"
 
     exp_name_clean=$(basename "$exp_name")
     echo "Processing category: $category with model: $exp_name_clean (STANDARD MODE)"
     
-    train_file=$(ls ./data/Amazon/train/${category}*.csv 2>/dev/null | head -1)
-    test_file=$(ls ./data/Amazon/test/${category}*11.csv 2>/dev/null | head -1)
-    info_file=$(ls ./data/Amazon/info/${category}*.txt 2>/dev/null | head -1)
+    # 3. 动态获取你实际目录下的测试集和 info 文件 (请确保路径匹配你的 Amazon18 目录)
+    test_file=$(ls ./data/Amazon18/${category}/test/*.csv 2>/dev/null | head -1)
+    info_file=$(ls ./data/Amazon18/${category}/info/*.txt 2>/dev/null | head -1)
     
     if [[ ! -f "$test_file" ]]; then
         echo "Error: Test file not found for category $category"
@@ -26,14 +27,16 @@ do
     mkdir -p "$temp_dir"
     
     echo "Splitting test data..."
-    python ./split.py --input_path "$test_file" --output_path "$temp_dir" --cuda_list "0,1,2,3,4,5,6,7"
+    # 4. 强制切割为 2 份，对应你的 0号和1号 显卡
+    python ./split.py --input_path "$test_file" --output_path "$temp_dir" --cuda_list "0,1"
     
     if [[ ! -f "$temp_dir/0.csv" ]]; then
         echo "Error: Data splitting failed for category $category"
         continue
     fi
     
-    cudalist="0 1 2 3 4 5 6 7"  
+    # 5. 双卡并行跑推理
+    cudalist="0 1"  
     echo "Starting parallel evaluation (STANDARD MODE)..."
     for i in ${cudalist}
     do
@@ -45,9 +48,9 @@ do
                 --category ${category} \
                 --test_data_path "$temp_dir/${i}.csv" \
                 --result_json_data "$temp_dir/${i}.json" \
-                --batch_size 8 \
+                --batch_size 32 \
                 --num_beams 50 \
-                --max_new_tokens 256 \
+                --max_new_tokens 64 \
                 --temperature 1.0 \
                 --guidance_scale 1.0 \
                 --length_penalty 0.0 &

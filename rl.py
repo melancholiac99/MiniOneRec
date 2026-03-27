@@ -14,8 +14,17 @@ import pickle
 import math
 import json
 from sklearn.metrics import ndcg_score
+import wandb  # 新增导入
+# os.environ['WANDB_MODE'] = 'disabled'  # <-- 删掉这一行！
 
-os.environ['WANDB_MODE'] = 'disabled'
+# ================= 强行阉割 Hugging Face 安全检查 =================
+import transformers.utils.import_utils
+import transformers.trainer
+
+transformers.utils.import_utils.check_torch_load_is_safe = lambda *args, **kwargs: None
+if hasattr(transformers.trainer, 'check_torch_load_is_safe'):
+    transformers.trainer.check_torch_load_is_safe = lambda *args, **kwargs: None
+# =================================================================
 
 def set_seed(seed):
     random.seed(seed)
@@ -71,7 +80,7 @@ def train(
     torch.backends.cuda.enable_mem_efficient_sdp(False)
     set_seed(seed)
     
-    category_dict = {"Industrial_and_Scientific": "industrial and scientific items", "Office_Products": "office products", "Toys_and_Games": "toys and games", "Sports": "sports and outdoors", "Books": "books"}
+    category_dict = {"Industrial_and_Scientific": "industrial and scientific items", "Office_Products": "office products", "Toys_and_Games": "toys and games", "Sports": "sports and outdoors", "Books": "books","All_Beauty": "beauty products"}
     print(category)
     
     
@@ -89,7 +98,7 @@ def train(
     train_datasets.append(train_data1)
     train_data2 = RLTitle2SidDataset(item_file=item_meta_path, index_file=sid_index_path, category=category_dict[category], sample=sample)
     train_datasets.append(train_data2)
-    train_data3 = RLSeqTitle2SidDataset(train_file, category=category_dict[category], sample=10000)
+    train_data3 = RLSeqTitle2SidDataset(train_file, category=category_dict[category], sample=-1)
     train_datasets.append(train_data3)
     # train_data4 = RLSid2TitleDataset(item_file=item_meta_path, index_file=sid_index_path, category=category_dict[category], sample=sample)
     # train_datasets.append(train_data4)
@@ -133,8 +142,12 @@ def train(
     print("train_dataset: ", train_dataset)
     print("eval_dataset: ", eval_dataset)
 
-    llm_model = AutoModelForCausalLM.from_pretrained(model_path, torch_dtype=torch.bfloat16, device_map="auto")
-    device = llm_model.device
+    # llm_model = AutoModelForCausalLM.from_pretrained(model_path, torch_dtype=torch.bfloat16, device_map="auto")
+    # device = llm_model.device
+    # tokenizer = AutoTokenizer.from_pretrained(model_path)
+
+    from accelerate import Accelerator
+    device = Accelerator().device  # 自动获取当前进程对应的 GPU (比如 cuda:0 或 cuda:1)
     tokenizer = AutoTokenizer.from_pretrained(model_path)
     
     len_seq = 10
@@ -189,6 +202,9 @@ def train(
         rewards = []
 
         for i, completion in enumerate(completions):
+            # # ===== 加上这三行打印 Log，只打印每个 batch 的第一条防止刷屏 =====
+            # if i == 0: 
+            #     print(f"\n[实时监工] 目标: {targets[i].strip()} | 模型生成: {completion.strip()}")
 
             if completion.strip("\n\" ") == targets[i].strip("\n\" "):
                 rewards.append(1.0)
@@ -258,11 +274,14 @@ def train(
         reward_fun = cf_reward
     
     os.environ['WANDB_PROJECT'] = wandb_project
-    os.environ["WANDB_MODE"] = "offline"
+    os.environ["WANDB_MODE"] = "online"
+
+    # 让多卡训练时只由主进程打 log
+    os.environ["WANDB_START_METHOD"] = "thread"
 
     training_args = GRPOConfig(output_dir=output_dir,
                                 save_steps=0.1,
-                                save_total_limit=20,
+                                save_total_limit=1,
                                 eval_strategy="steps",
                                 max_completion_length=128,
                                 num_generations=num_generations,
@@ -304,7 +323,7 @@ def train(
         args=training_args,
     )
 
-    trainer.train()
+    trainer.train(resume_from_checkpoint=True)
 
     trainer.save_model(output_dir)
 

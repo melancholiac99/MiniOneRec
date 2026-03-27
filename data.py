@@ -78,10 +78,12 @@ class BaseDataset(Dataset):
         raise {}
        
     def generate_prompt(self, data_point):
-        return f"""### User Input: 
-{data_point["input"]}
-
-### Response:\n{data_point["output"]}"""
+            # 1. 注入 SFT 阶段的灵魂头部
+            instruction_header = "Below is an instruction that describes a task, paired with an input that provides further context. Write a response that appropriately completes the request. \n\n### Instruction:\nCan you predict the next possible item that the user may expect?\n\n"
+            
+            # 2. 拼接为完整的 Alpaca 格式
+            # 注意：这里用 data_point.get("output", "") 是为了兼容测试阶段可能没有 output 的情况
+            return f"{instruction_header}### Input:\n{data_point['input']}\n\n### Response:\n{data_point.get('output', '')}"
 
 
 class CSVBaseDataset(BaseDataset):    
@@ -626,36 +628,32 @@ class EvalSidDataset(CSVBaseDataset):
                 "dedup": target_item_sid == last_history_item_sid}
     
     
+    def generate_prompt(self, data_point):
+            # 保持简洁，直接对接 pre 里的 instruction
+            return f"### Input:\n{data_point['input']}\n\n### Response:\n"
+
     def pre(self, idx):
-        instruction =  f"""Below is an instruction that describes a task, paired with an input that provides further context. Write a response that appropriately completes the request. 
-
-### Instruction:
-Can you predict the next possible item that the user may expect?
-
-"""
-        tokens = self.tokenizer.encode(instruction, bos=True, eos=False)
+        # 1. 定义 Header
+        instruction = "Below is an instruction that describes a task, paired with an input that provides further context. Write a response that appropriately completes the request. \n\n### Instruction:\nCan you predict the next possible item that the user may expect?\n\n"
         
-        history = self.get_history(self.data.iloc[idx])
-        target_item = history['output']
-        history['output'] = ''
-        negative_prompt_ids = copy.deepcopy(tokens)
+        # 2. 获取数据（此时 data_point['input'] 是你在 get_history 里定义的 history 字符串）
+        history_data = self.get_history(self.data.iloc[idx])
         
-                
-           
-        prompt = self.generate_prompt(history)
-
-        tokens = tokens + self.tokenizer.encode(prompt, bos=False, eos=False)
-        history["input"] = ""
+        # 3. 拼接
+        prompt_text = self.generate_prompt(history_data)
+        full_text = instruction + prompt_text
+        
+        # 4. Tokenize
+        tokens = self.tokenizer.encode(full_text, bos=True, eos=False)
         
         attention_mask = [1] * len(tokens)
-        
         
         if self.test:
             return {
                 "input_ids": tokens,
                 "attention_mask": attention_mask,
-                
-            }    
+            }
+
         
         golden_tokens = self.tokenizer.encode(target_item, bos=False, eos=True)
         input_prompt_len = len(tokens)
@@ -860,18 +858,20 @@ class RLTitle2SidDataset(JSONBaseDataset):
 
     
     def generate_prompt(self, data_point):
-        if data_point['task'] == 'title2sid':
-            prompt = f"Which item has the title: {data_point['input']}?"
-            response = data_point['output']
-        else:  # description2sid
-            prompt = f"An item can be described as follows: \"{data_point['input']}\". Which item is it describing?"
-            response = data_point['output']
+            # 1. 完美复刻 SFT 时期的 Alpaca 经典头部
+            instruction_header = "Below is an instruction that describes a task, paired with an input that provides further context. Write a response that appropriately completes the request. \n\n### Instruction:\n"
+            
+            # 2. 根据任务定义 Instruction 里的具体指令
+            if data_point['task'] == 'title2sid':
+                instruction_text = "Which item has the following title?"
+            else:  # description2sid
+                instruction_text = "Which item is being described by the following text?"
+                
+            # 3. 严格按照 SFT 的 ### Input: 和 ### Response: 拼接
+            full_prompt = f"{instruction_header}{instruction_text}\n\n### Input:\n{data_point['input']}\n\n### Response:\n"
+            
+            return full_prompt
         
-        return f"""### User Input: 
-{prompt}
-
-### Response:\n"""
-    
     def pre(self, idx):
         data_point = self.data[idx]
         prompt = self.generate_prompt(data_point)
@@ -907,8 +907,7 @@ class RLSeqTitle2SidDataset(CSVBaseDataset):
         
         self.get_inputs()
     
-    def generate_prompt(self, inter_titles):
-        return f"Given the title sequence of user historical interactive items: {inter_titles}, can you recommend a suitable next item for the user?"
+   
     
     def get_history(self, row):
         # Parse history_item_title field
@@ -937,33 +936,32 @@ class RLSeqTitle2SidDataset(CSVBaseDataset):
             "history_str": "::".join(history_item_title)
         }
     
-    def generate_formatted_prompt(self, prompt, response):
-        return f"""### User Input: 
-{prompt}
 
-### Response:\n"""
     
     def pre(self, idx):
-        history_data = self.get_history(self.data.iloc[idx])
-        
-        # Skip if duplicate and dedup is enabled
-        if self.dedup and history_data['dedup']:
-            return None
-        
-        # Generate prompt using title sequence
-        prompt = self.generate_prompt(history_data['inter_titles'])
-        target = history_data['target_sid'] + '\n'
-        
-        formatted_prompt = self.generate_formatted_prompt(prompt, "")
-        
-        self.prompt2history[formatted_prompt] = history_data['history_str']
-        self.history2target[history_data['history_str']] = target
-        
-        return {
-            "prompt": formatted_prompt,
-            "completion": target,
+            history_data = self.get_history(self.data.iloc[idx])
+            
+            # Skip if duplicate and dedup is enabled
+            if self.dedup and history_data['dedup']:
+                return None
+            
+            # ================= 强制锁死 Alpaca 格式 =================
+            instruction_header = "Below is an instruction that describes a task, paired with an input that provides further context. Write a response that appropriately completes the request. \n\n### Instruction:\n"
+            instruction_text = "Can you recommend a suitable next item for the user?"
+            input_text = f"Given the title sequence of user historical interactive items: {history_data['inter_titles']}, can you recommend a suitable next item for the user?"
+            
+            formatted_prompt = f"{instruction_header}{instruction_text}\n\n### Input:\n{input_text}\n\n### Response:\n"
+            # =========================================================
 
-        }
+            target = history_data['target_sid'] + '\n'
+            
+            self.prompt2history[formatted_prompt] = history_data['history_str']
+            self.history2target[history_data['history_str']] = target
+            
+            return {
+                "prompt": formatted_prompt,
+                "completion": target,
+            }
 
 
 class RLSid2TitleDataset(JSONBaseDataset):
@@ -1013,14 +1011,14 @@ class RLSid2TitleDataset(JSONBaseDataset):
         self.get_inputs()
     
     def generate_prompt(self, data_point):
-        prompt = f'What is the title of item "{data_point["input"]}"?'
-        response = data_point['output']
+            instruction_header = "Below is an instruction that describes a task, paired with an input that provides further context. Write a response that appropriately completes the request. \n\n### Instruction:\n"
+            
+            # 任务是：给 SID，问标题
+            instruction_text = "What is the title of the item with the following semantic ID?"
+            
+            full_prompt = f"{instruction_header}{instruction_text}\n\n### Input:\n{data_point['input']}\n\n### Response:\n"
+            return full_prompt
         
-        return f"""### User Input: 
-{prompt}
-
-### Response:\n"""
-    
     def pre(self, idx):
         data_point = self.data[idx]
         prompt = self.generate_prompt(data_point)

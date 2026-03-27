@@ -1,4 +1,7 @@
-accelerate launch --num_processes 8 amazon_text2emb.py \
-    --dataset Industrial_and_Scientific \
-    --root ../../data/Amazon18/Industrial_and_Scientific \
-    --plm_checkpoint your_emb_model_path
+# 强制指定单卡运行
+
+accelerate launch --num_processes 1 rq/text2emb/amazon_text2emb.py \
+    --dataset All_Beauty \
+    --root ./data/Amazon18/All_Beauty \
+    --plm_name qwen \
+    --plm_checkpoint /root/autodl-tmp/MiniOneRec/Qwen2.5-1.5B-Instruct

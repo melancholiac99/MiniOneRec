@@ -1,0 +1,27 @@
+# Python 虚拟环境和缓存
+.venv/
+__pycache__/
+*.py[cod]
+
+# 基础模型与量化权重 (绝对不能传!)
+Qwen2.5-1.5B-Instruct/
+rq/*.pt
+rq/*.bin
+
+# 训练输出和模型权重
+output/
+temp/
+results/
+*.safetensors
+*.pt
+*.bin
+*.pth
+
+# 数据集
+data/
+*.json
+
+# 日志文件
+wandb/
+*.log
+rl_training.log
